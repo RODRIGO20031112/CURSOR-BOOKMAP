@@ -1,0 +1,852 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>BookMap - Heatmap de Liquidez</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body {
+      font-family: 'Segoe UI', system-ui, sans-serif;
+      background: #0d1117;
+      color: #c9d1d9;
+      min-height: 100vh;
+      overflow: hidden;
+    }
+    .app {
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+    }
+    .toolbar {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      padding: 6px 12px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      font-size: 12px;
+    }
+    .toolbar .symbol { font-weight: 600; color: #58a6ff; }
+    .toolbar select { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 4px 8px; border-radius: 4px; font-size: 12px; }
+    .ws-status { font-size: 11px; color: #8b949e; }
+    .ws-status.connected { color: #22c55e; }
+    .ws-status.error { color: #ef4444; }
+    .toolbar .heatmap-scale {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-left: 16px;
+    }
+    .toolbar .heatmap-scale span { font-size: 10px; color: #8b949e; }
+    .heatmap-gradient {
+      width: 120px;
+      height: 10px;
+      border-radius: 2px;
+      background: linear-gradient(to right, #0d47a1, #1565c0, #42a5f5, #90caf9, #ffcc80, #ff9800, #e65100, #bf360c);
+    }
+    .chart-container {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      padding: 8px;
+    }
+    .chart-area {
+      flex: 1;
+      position: relative;
+      min-width: 0;
+      overflow: hidden;
+      border: 1px solid #30363d;
+      border-radius: 2px;
+    }
+    .y-axis {
+      width: 72px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      font-size: 11px;
+      color: #8b949e;
+      padding: 0 4px;
+      user-select: none;
+    }
+    #heatmapCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      background: #0d1117;
+    }
+    #overlayCanvas {
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+    }
+    .bottom-area {
+      display: flex;
+      flex-direction: column;
+      padding: 0 8px 8px 80px;
+    }
+    .volume-bars-container {
+      height: 48px;
+      margin-top: 4px;
+      position: relative;
+    }
+    #volumeBarsCanvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .x-axis {
+      display: flex;
+      justify-content: space-between;
+      font-size: 10px;
+      color: #8b949e;
+      margin-top: 4px;
+      padding: 0 2px;
+    }
+    .toolbar-row2 {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      padding: 4px 12px;
+      background: #161b22;
+      border-bottom: 1px solid #30363d;
+      font-size: 11px;
+      flex-wrap: wrap;
+    }
+    .toolbar-row2 label { display: flex; align-items: center; gap: 4px; cursor: pointer; color: #8b949e; }
+    .toolbar-row2 input[type="checkbox"] { cursor: pointer; }
+    .toolbar-row2 select { background: #21262d; color: #c9d1d9; border: 1px solid #30363d; padding: 2px 6px; border-radius: 4px; font-size: 11px; }
+    .btn-icon { background: #21262d; border: 1px solid #30363d; color: #c9d1d9; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 12px; }
+    .btn-icon:hover { background: #30363d; }
+    .chart-area { cursor: crosshair; }
+    .chart-area.pan { cursor: grab; }
+    .chart-area.panning { cursor: grabbing; }
+    #overlayCanvas { pointer-events: auto; }
+    .crosshair-v, .crosshair-h { position: absolute; pointer-events: none; background: rgba(255,255,255,0.4); z-index: 2; }
+    .crosshair-v { width: 1px; height: 100%; }
+    .crosshair-h { height: 1px; width: 100%; }
+    .tooltip-box {
+      position: absolute;
+      background: #161b22;
+      border: 1px solid #30363d;
+      border-radius: 4px;
+      padding: 6px 10px;
+      font-size: 11px;
+      color: #c9d1d9;
+      z-index: 10;
+      pointer-events: none;
+      white-space: nowrap;
+      box-shadow: 0 4px 12px rgba(0,0,0,0.4);
+    }
+    .dom-panel {
+      width: 220px;
+      flex-shrink: 0;
+      background: #161b22;
+      border-left: 1px solid #30363d;
+      display: flex;
+      flex-direction: column;
+      font-size: 11px;
+    }
+    .dom-panel.hidden { display: none; }
+    .dom-panel-header { padding: 6px 8px; border-bottom: 1px solid #30363d; font-weight: 600; color: #58a6ff; display: flex; justify-content: space-between; align-items: center; }
+    .dom-panel-header button { background: none; border: none; color: #8b949e; cursor: pointer; font-size: 14px; padding: 0 4px; }
+    .dom-panel-body { flex: 1; overflow: auto; padding: 4px; }
+    .dom-row { display: flex; justify-content: space-between; padding: 2px 4px; }
+    .dom-row.asks { color: #ef4444; }
+    .dom-row.bids { color: #22c55e; }
+    .dom-row.spread { color: #f0f6fc; font-weight: 600; border-top: 1px solid #30363d; margin-top: 4px; padding-top: 4px; }
+    .volume-bars-resizer {
+      height: 4px;
+      cursor: ns-resize;
+      background: #30363d;
+      margin-top: 2px;
+    }
+    .volume-bars-resizer:hover { background: #58a6ff; }
+    .axis-label-hover { position: absolute; background: #21262d; padding: 2px 6px; border-radius: 2px; font-size: 10px; z-index: 5; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="toolbar">
+      <label>
+        Símbolo:
+        <select id="symbolSelect">
+          <option value="BTCUSDT">BTCUSDT</option>
+          <option value="ETHUSDT">ETHUSDT</option>
+          <option value="BNBUSDT">BNBUSDT</option>
+          <option value="SOLUSDT">SOLUSDT</option>
+          <option value="XRPUSDT">XRPUSDT</option>
+        </select>
+      </label>
+      <span class="symbol" id="symbolLabel">BTCUSDT</span>
+      <span>Last: <strong id="lastPrice">--</strong></span>
+      <span>Bid: <span style="color:#22c55e" id="bidPrice">--</span></span>
+      <span>Ask: <span style="color:#ef4444" id="askPrice">--</span></span>
+      <span id="wsStatus" class="ws-status">Conectando...</span>
+      <div class="heatmap-scale">
+        <span>Baixa</span>
+        <div class="heatmap-gradient"></div>
+        <span>Alta</span>
+      </div>
+    </div>
+    <div class="toolbar-row2">
+      <span style="color:#6e7681">Visível:</span>
+      <label><input type="checkbox" id="visHeatmap" checked> Heatmap</label>
+      <label><input type="checkbox" id="visVolumeDots" checked> Volume dots</label>
+      <label><input type="checkbox" id="visVolumeBars" checked> Volume bars</label>
+      <label><input type="checkbox" id="visBBO" checked> BBO</label>
+      <label><input type="checkbox" id="visLastPrice" checked> Last price</label>
+      <span style="width:8px"></span>
+      <label>Período: <select id="timeRangeSelect">
+        <option value="60000">1 min</option>
+        <option value="120000" selected>2 min</option>
+        <option value="300000">5 min</option>
+        <option value="900000">15 min</option>
+        <option value="1800000">30 min</option>
+        <option value="3600000">1 h</option>
+      </select></label>
+      <button type="button" class="btn-icon" id="btnZoomIn" title="Zoom in">+</button>
+      <button type="button" class="btn-icon" id="btnZoomOut" title="Zoom out">−</button>
+      <button type="button" class="btn-icon" id="btnZoomFit" title="Ajustar vista">⊡</button>
+      <label><input type="checkbox" id="crosshairOn"> Crosshair</label>
+      <label><input type="checkbox" id="tooltipOn" checked> Tooltip</label>
+      <button type="button" class="btn-icon" id="btnDomPanel" title="Mostrar/ocultar DOM">DOM</button>
+    </div>
+    <div class="chart-container">
+      <div class="y-axis" id="yAxis"></div>
+      <div class="chart-area" id="chartArea">
+        <canvas id="heatmapCanvas"></canvas>
+        <canvas id="overlayCanvas"></canvas>
+        <div id="crosshairV" class="crosshair-v hidden"></div>
+        <div id="crosshairH" class="crosshair-h hidden"></div>
+        <div id="tooltipBox" class="tooltip-box hidden"></div>
+        <div id="axisLabelTime" class="axis-label-hover hidden"></div>
+        <div id="axisLabelPrice" class="axis-label-hover hidden"></div>
+      </div>
+      <div class="dom-panel" id="domPanel">
+        <div class="dom-panel-header"><span id="domPanelTitle">Order Book</span><button type="button" id="domPanelClose">×</button></div>
+        <div class="dom-panel-body" id="domPanelBody"></div>
+      </div>
+    </div>
+    <div class="bottom-area">
+      <div class="volume-bars-container" id="volumeBarsContainer" style="height: 56px;">
+        <canvas id="volumeBarsCanvas"></canvas>
+      </div>
+      <div class="volume-bars-resizer" id="volumeBarsResizer"></div>
+      <div class="x-axis" id="xAxis"></div>
+    </div>
+  </div>
+
+  <script>
+    (function() {
+      const BINANCE_REST = 'https://api.binance.com/api/v3';
+      const BINANCE_WS = 'wss://stream.binance.com:9443/stream';
+      const TIME_STEPS = 120;
+      const PRICE_STEPS = 100;
+      const NUM_BARS = 60;
+      let TIME_WINDOW_MS = 120000;
+      const BAR_INTERVAL_MS = 2000;
+      const MAX_VOLUME_DOTS = 800;
+      const MAX_BBO_SAMPLES = 800;
+
+      const heatmapCanvas = document.getElementById('heatmapCanvas');
+      const overlayCanvas = document.getElementById('overlayCanvas');
+      const volumeBarsCanvas = document.getElementById('volumeBarsCanvas');
+      const yAxisEl = document.getElementById('yAxis');
+      const xAxisEl = document.getElementById('xAxis');
+      const lastPriceEl = document.getElementById('lastPrice');
+      const bidPriceEl = document.getElementById('bidPrice');
+      const askPriceEl = document.getElementById('askPrice');
+      const wsStatusEl = document.getElementById('wsStatus');
+      const symbolSelect = document.getElementById('symbolSelect');
+      const symbolLabel = document.getElementById('symbolLabel');
+      const chartArea = document.getElementById('chartArea');
+      const crosshairV = document.getElementById('crosshairV');
+      const crosshairH = document.getElementById('crosshairH');
+      const tooltipBox = document.getElementById('tooltipBox');
+      const axisLabelTime = document.getElementById('axisLabelTime');
+      const axisLabelPrice = document.getElementById('axisLabelPrice');
+      const domPanel = document.getElementById('domPanel');
+      const domPanelBody = document.getElementById('domPanelBody');
+      const volumeBarsContainer = document.getElementById('volumeBarsContainer');
+
+      let heatmapCtx, overlayCtx, volumeCtx;
+      let heatmapData = [];
+      let heatmapMaxLiq = 1e-9;
+      let volumeDots = [];
+      let bboBid = [], bboAsk = [], lastPriceHistory = [];
+      let volumeBarsBuy = new Array(NUM_BARS).fill(0);
+      let volumeBarsSell = new Array(NUM_BARS).fill(0);
+      let volumeBarStartTime = 0;
+      let layout = { heatW: 0, heatH: 0, padTop: 0, padBottom: 0, padLeft: 0, padRight: 0 };
+      let PRICE_MIN = 0, PRICE_MAX = 1;
+      let viewPriceMin = 0, viewPriceMax = 1;
+      let timeStartMs = Date.now() - 120000;
+      let orderBook = { bids: [], asks: [] };
+      let lastTradePrice = null;
+      let ws = null;
+      let symbol = 'BTCUSDT';
+      let animId = null;
+      let visibility = { heatmap: true, volumeDots: true, volumeBars: true, bbo: true, lastPrice: true };
+      let crosshairEnabled = false;
+      let tooltipEnabled = true;
+      let panStart = null;
+      let mouseX = 0, mouseY = 0;
+      let volumeBarHeightPx = 56;
+      let userPanned = false;
+
+      function setWsStatus(text, className) {
+        wsStatusEl.textContent = text;
+        wsStatusEl.className = 'ws-status ' + (className || '');
+      }
+
+      function priceToY(price) {
+        const t = (price - viewPriceMin) / (viewPriceMax - viewPriceMin);
+        return layout.padTop + (1 - t) * (layout.heatH - layout.padTop - layout.padBottom);
+      }
+      function yToPrice(y) {
+        const t = 1 - (y - layout.padTop) / (layout.heatH - layout.padTop - layout.padBottom);
+        return viewPriceMin + t * (viewPriceMax - viewPriceMin);
+      }
+      function timeToX(timestamp) {
+        const end = timeStartMs + TIME_WINDOW_MS;
+        if (timestamp <= timeStartMs) return layout.padLeft;
+        if (timestamp >= end) return layout.heatW - layout.padRight;
+        const t = (timestamp - timeStartMs) / TIME_WINDOW_MS;
+        return layout.padLeft + t * (layout.heatW - layout.padLeft - layout.padRight);
+      }
+      function xToTime(x) {
+        const t = (x - layout.padLeft) / (layout.heatW - layout.padLeft - layout.padRight);
+        return timeStartMs + t * TIME_WINDOW_MS;
+      }
+
+      function buildHeatmapColumnFromBook() {
+        const col = new Array(PRICE_STEPS).fill(0);
+        const spread = PRICE_MAX - PRICE_MIN;
+        function addLevels(levels, _) {
+          levels.forEach(([priceStr, qtyStr]) => {
+            const price = parseFloat(priceStr);
+            const qty = parseFloat(qtyStr);
+            if (price < PRICE_MIN || price > PRICE_MAX) return;
+            const pi = Math.floor(((price - PRICE_MIN) / spread) * (PRICE_STEPS - 1));
+            const idx = Math.max(0, Math.min(PRICE_STEPS - 1, pi));
+            col[idx] += qty;
+          });
+        }
+        addLevels(orderBook.bids);
+        addLevels(orderBook.asks);
+        const maxInCol = Math.max(...col);
+        if (maxInCol > heatmapMaxLiq) heatmapMaxLiq = maxInCol;
+        return col;
+      }
+
+      function liquidityToColor(liq) {
+        const t = heatmapMaxLiq > 0 ? Math.min(1, liq / heatmapMaxLiq) : 0;
+        if (t <= 0) return { r: 13, g: 17, b: 23 };
+        if (t < 0.25) {
+          const s = t / 0.25;
+          return { r: Math.round(13 + s * 30), g: Math.round(27 + s * 45), b: Math.round(60 + s * 95) };
+        }
+        if (t < 0.5) {
+          const s = (t - 0.25) / 0.25;
+          return { r: Math.round(43 + s * 80), g: Math.round(72 + s * 100), b: Math.round(155 + s * 60) };
+        }
+        if (t < 0.75) {
+          const s = (t - 0.5) / 0.25;
+          return { r: Math.round(123 + s * 100), g: Math.round(172 + s * 50), b: Math.round(215 - s * 100) };
+        }
+        const s = (t - 0.75) / 0.25;
+        return { r: Math.round(223 + s * 32), g: Math.round(222 - s * 120), b: Math.round(115 - s * 115) };
+      }
+
+      function drawHeatmap() {
+        if (!heatmapCtx || layout.heatW <= 0 || heatmapData.length === 0 || !visibility.heatmap) return;
+        const cols = heatmapData.length;
+        const cellW = (layout.heatW - layout.padLeft - layout.padRight) / TIME_STEPS;
+        for (let t = 0; t < TIME_STEPS; t++) {
+          const colIndex = Math.floor((t / TIME_STEPS) * cols);
+          const col = heatmapData[colIndex];
+          if (!col) continue;
+          for (let p = 0; p < PRICE_STEPS; p++) {
+            const price = PRICE_MIN + (p / (PRICE_STEPS - 1)) * (PRICE_MAX - PRICE_MIN);
+            if (price < viewPriceMin || price > viewPriceMax) continue;
+            const liq = col[p] != null ? col[p] : 0;
+            const c = liquidityToColor(liq);
+            heatmapCtx.fillStyle = `rgb(${c.r},${c.g},${c.b})`;
+            const x = layout.padLeft + t * cellW;
+            const y = priceToY(price);
+            const nextPrice = PRICE_MIN + ((p + 1) / (PRICE_STEPS - 1)) * (PRICE_MAX - PRICE_MIN);
+            const nextY = p < PRICE_STEPS - 1 ? priceToY(nextPrice) : layout.heatH - layout.padBottom;
+            const bandH = Math.max(1, Math.ceil(nextY - y));
+            heatmapCtx.fillRect(x, y, Math.ceil(cellW) + 1, bandH);
+          }
+        }
+      }
+
+      function drawOverlay() {
+        if (!overlayCtx) return;
+        overlayCtx.clearRect(0, 0, layout.heatW, layout.heatH);
+        const start = timeStartMs;
+        const end = timeStartMs + TIME_WINDOW_MS;
+
+        if (visibility.volumeDots) {
+          const dots = volumeDots.filter(d => d.time >= start && d.time <= end);
+          for (let i = 0; i < dots.length; i++) {
+            const d = dots[i];
+            const x = timeToX(d.time);
+            if (x < layout.padLeft || x > layout.heatW - layout.padRight) continue;
+            const y = priceToY(d.price);
+            if (y < layout.padTop || y > layout.heatH - layout.padBottom) continue;
+            const radius = Math.max(2.5, 2 + Math.sqrt(d.vol) * 1.4);
+            overlayCtx.beginPath();
+            overlayCtx.arc(x, y, radius, 0, Math.PI * 2);
+            overlayCtx.fillStyle = d.isBid ? 'rgba(34, 197, 94, 0.9)' : 'rgba(239, 68, 68, 0.9)';
+            overlayCtx.fill();
+            overlayCtx.strokeStyle = d.isBid ? 'rgba(34, 197, 94, 0.5)' : 'rgba(239, 68, 68, 0.5)';
+            overlayCtx.lineWidth = 1;
+            overlayCtx.stroke();
+          }
+        }
+
+        const bidPoints = visibility.bbo ? bboBid.filter(x => x.time >= start && x.time <= end).sort((a,b) => a.time - b.time) : [];
+        const askPoints = visibility.bbo ? bboAsk.filter(x => x.time >= start && x.time <= end).sort((a,b) => a.time - b.time) : [];
+        const lastPoints = visibility.lastPrice ? lastPriceHistory.filter(x => x.time >= start && x.time <= end).sort((a,b) => a.time - b.time) : [];
+
+        overlayCtx.lineWidth = 1.5;
+        overlayCtx.setLineDash([]);
+        if (bidPoints.length) {
+          overlayCtx.strokeStyle = 'rgba(34, 197, 94, 0.9)';
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(timeToX(bidPoints[0].time), priceToY(bidPoints[0].price));
+          bidPoints.forEach((pt, i) => { if (i) overlayCtx.lineTo(timeToX(pt.time), priceToY(pt.price)); });
+          overlayCtx.stroke();
+        }
+        if (askPoints.length) {
+          overlayCtx.strokeStyle = 'rgba(239, 68, 68, 0.9)';
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(timeToX(askPoints[0].time), priceToY(askPoints[0].price));
+          askPoints.forEach((pt, i) => { if (i) overlayCtx.lineTo(timeToX(pt.time), priceToY(pt.price)); });
+          overlayCtx.stroke();
+        }
+        if (lastPoints.length) {
+          overlayCtx.strokeStyle = 'rgba(250, 250, 250, 0.95)';
+          overlayCtx.lineWidth = 2;
+          overlayCtx.beginPath();
+          overlayCtx.moveTo(timeToX(lastPoints[0].time), priceToY(lastPoints[0].price));
+          lastPoints.forEach((pt, i) => { if (i) overlayCtx.lineTo(timeToX(pt.time), priceToY(pt.price)); });
+          overlayCtx.stroke();
+        }
+      }
+
+      function drawVolumeBars() {
+        if (!volumeCtx || !visibility.volumeBars) return;
+        const w = volumeBarsCanvas.width;
+        const h = volumeBarsCanvas.height;
+        volumeCtx.fillStyle = '#161b22';
+        volumeCtx.fillRect(0, 0, w, h);
+        const barW = w / NUM_BARS;
+        const maxV = Math.max(1, ...volumeBarsBuy.map((b, i) => b + (volumeBarsSell[i] || 0)));
+        for (let i = 0; i < NUM_BARS; i++) {
+          const buyV = volumeBarsBuy[i] || 0;
+          const sellV = volumeBarsSell[i] || 0;
+          const total = buyV + sellV;
+          if (total === 0) continue;
+          const buyH = (buyV / maxV) * (h - 4);
+          const sellH = (sellV / maxV) * (h - 4);
+          volumeCtx.fillStyle = 'rgba(34, 197, 94, 0.7)';
+          volumeCtx.fillRect(i * barW, h - buyH - sellH, barW - 1, buyH);
+          volumeCtx.fillStyle = 'rgba(239, 68, 68, 0.7)';
+          volumeCtx.fillRect(i * barW, h - sellH, barW - 1, sellH);
+        }
+      }
+
+      function buildYAxis() {
+        const steps = 7;
+        let html = '';
+        for (let i = steps; i >= 0; i--) {
+          const price = viewPriceMin + (i / steps) * (viewPriceMax - viewPriceMin);
+          const decimals = price >= 1000 ? 2 : price >= 1 ? 4 : 6;
+          html += `<div>${price.toFixed(decimals)}</div>`;
+        }
+        yAxisEl.innerHTML = html;
+      }
+
+      function buildXAxis() {
+        let html = '';
+        for (let i = 0; i <= 6; i++) {
+          const t = new Date(timeStartMs + (TIME_WINDOW_MS * i / 6));
+          html += `<span>${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}:${String(t.getSeconds()).padStart(2,'0')}</span>`;
+        }
+        xAxisEl.innerHTML = html;
+      }
+
+      function rollVolumeBarsIfNeeded() {
+        const now = Date.now();
+        if (!volumeBarStartTime) volumeBarStartTime = now - TIME_WINDOW_MS;
+        const elapsed = now - volumeBarStartTime;
+        const currentSlot = Math.floor(elapsed / BAR_INTERVAL_MS);
+        if (currentSlot >= NUM_BARS) {
+          const shift = currentSlot - NUM_BARS + 1;
+          volumeBarStartTime += shift * BAR_INTERVAL_MS;
+          for (let i = 0; i < shift; i++) {
+            volumeBarsBuy.shift();
+            volumeBarsBuy.push(0);
+            volumeBarsSell.shift();
+            volumeBarsSell.push(0);
+          }
+        }
+      }
+      function updateVolumeBarForTrade(time, qty, isBid) {
+        rollVolumeBarsIfNeeded();
+        if (!volumeBarStartTime) return;
+        let barIndex = Math.floor((time - volumeBarStartTime) / BAR_INTERVAL_MS);
+        if (barIndex < 0) return;
+        if (barIndex >= NUM_BARS) barIndex = NUM_BARS - 1;
+        if (isBid) {
+          volumeBarsBuy[barIndex] = (volumeBarsBuy[barIndex] || 0) + qty;
+        } else {
+          volumeBarsSell[barIndex] = (volumeBarsSell[barIndex] || 0) + qty;
+        }
+      }
+
+      function fetchInitialDepth() {
+        return fetch(`${BINANCE_REST}/depth?symbol=${symbol}&limit=100`)
+          .then(r => r.json())
+          .then(data => {
+            orderBook.bids = (data.bids || []).map(([p, q]) => [p, q]);
+            orderBook.asks = (data.asks || []).map(([p, q]) => [p, q]);
+            const bestBid = orderBook.bids.length ? parseFloat(orderBook.bids[0][0]) : 0;
+            const bestAsk = orderBook.asks.length ? parseFloat(orderBook.asks[0][0]) : 0;
+            const mid = (bestBid + bestAsk) / 2;
+            const spread = bestAsk - bestBid;
+            const range = Math.max(spread * 80, mid * 0.003);
+            PRICE_MIN = mid - range;
+            PRICE_MAX = mid + range;
+            viewPriceMin = PRICE_MIN;
+            viewPriceMax = PRICE_MAX;
+            timeStartMs = Date.now() - TIME_WINDOW_MS;
+            heatmapData = [];
+            for (let i = 0; i < TIME_STEPS; i++) heatmapData.push(buildHeatmapColumnFromBook());
+            bboBid.push({ time: Date.now(), price: bestBid });
+            bboAsk.push({ time: Date.now(), price: bestAsk });
+            lastPriceHistory.push({ time: Date.now(), price: mid });
+            lastTradePrice = mid;
+            updateToolbar(bestBid, bestAsk, mid);
+            buildYAxis();
+            buildXAxis();
+          });
+      }
+
+      function updateToolbar(bid, ask, last) {
+        const decimals = last >= 1000 ? 2 : last >= 1 ? 4 : 6;
+        lastPriceEl.textContent = last != null ? last.toFixed(decimals) : '--';
+        bidPriceEl.textContent = bid != null ? bid.toFixed(decimals) : '--';
+        askPriceEl.textContent = ask != null ? ask.toFixed(decimals) : '--';
+      }
+
+      function connectWebSocket() {
+        const streamSymbol = symbol.toLowerCase();
+        const url = `${BINANCE_WS}?streams=${streamSymbol}@depth20@100ms/${streamSymbol}@aggTrade`;
+        ws = new WebSocket(url);
+
+        ws.onopen = () => setWsStatus('Conectado', 'connected');
+        ws.onclose = () => setWsStatus('Desconectado', 'error');
+        ws.onerror = () => setWsStatus('Erro', 'error');
+
+        ws.onmessage = (event) => {
+          const msg = JSON.parse(event.data);
+          const data = msg.data || msg;
+          const stream = msg.stream || '';
+
+          if (stream.includes('depth')) {
+            orderBook.bids = (data.bids || data.b || []).map(([p, q]) => [String(p), String(q)]);
+            orderBook.asks = (data.asks || data.a || []).map(([p, q]) => [String(p), String(q)]);
+            const bestBid = orderBook.bids.length ? parseFloat(orderBook.bids[0][0]) : null;
+            const bestAsk = orderBook.asks.length ? parseFloat(orderBook.asks[0][0]) : null;
+            const now = data.E || Date.now();
+            if (bestBid != null) {
+              bboBid.push({ time: now, price: bestBid });
+              if (bboBid.length > MAX_BBO_SAMPLES) bboBid.shift();
+            }
+            if (bestAsk != null) {
+              bboAsk.push({ time: now, price: bestAsk });
+              if (bboAsk.length > MAX_BBO_SAMPLES) bboAsk.shift();
+            }
+            updateToolbar(bestBid, bestAsk, lastTradePrice);
+          }
+
+          if (stream.includes('aggTrade') || data.e === 'aggTrade') {
+            const p = parseFloat(data.p);
+            const q = parseFloat(data.q);
+            const t = data.T || data.E || Date.now();
+            const isBid = !data.m;
+            lastTradePrice = p;
+            lastPriceHistory.push({ time: t, price: p });
+            if (lastPriceHistory.length > MAX_BBO_SAMPLES) lastPriceHistory.shift();
+            volumeDots.push({ time: t, price: p, vol: q, isBid });
+            if (volumeDots.length > MAX_VOLUME_DOTS) volumeDots.shift();
+            updateVolumeBarForTrade(t, q, isBid);
+            const bestBid = orderBook.bids.length ? parseFloat(orderBook.bids[0][0]) : null;
+            const bestAsk = orderBook.asks.length ? parseFloat(orderBook.asks[0][0]) : null;
+            updateToolbar(bestBid, bestAsk, p);
+          }
+        };
+      }
+
+      let lastHeatmapPush = 0;
+      let lastXAxisBuild = 0;
+      let lastDomUpdate = 0;
+      function tick() {
+        const now = Date.now();
+        if (!userPanned) timeStartMs = now - TIME_WINDOW_MS;
+        rollVolumeBarsIfNeeded();
+        if (orderBook.bids.length && now - lastHeatmapPush >= 1000) {
+          lastHeatmapPush = now;
+          const col = buildHeatmapColumnFromBook();
+          heatmapData.push(col);
+          if (heatmapData.length > TIME_STEPS) heatmapData.shift();
+        }
+        if (now - lastXAxisBuild >= 1000) {
+          lastXAxisBuild = now;
+          buildXAxis();
+          buildYAxis();
+        }
+        if (domPanel && !domPanel.classList.contains('hidden') && now - lastDomUpdate > 200) {
+          lastDomUpdate = now;
+          updateDomPanel();
+        }
+        drawHeatmap();
+        drawOverlay();
+        drawVolumeBars();
+        updateCrosshairAndTooltip();
+        animId = requestAnimationFrame(tick);
+      }
+
+      function updateDomPanel() {
+        if (!domPanelBody) return;
+        const decimals = lastTradePrice >= 1000 ? 2 : lastTradePrice >= 1 ? 4 : 6;
+        let html = '';
+        const asks = (orderBook.asks || []).slice(0, 15).reverse();
+        asks.forEach(([p, q]) => { html += `<div class="dom-row asks">${parseFloat(p).toFixed(decimals)} <span>${parseFloat(q).toFixed(4)}</span></div>`; });
+        html += `<div class="dom-row spread">Spread ${orderBook.bids[0] && orderBook.asks[0] ? (parseFloat(orderBook.asks[0][0]) - parseFloat(orderBook.bids[0][0])).toFixed(decimals) : '-'}</div>`;
+        (orderBook.bids || []).slice(0, 15).forEach(([p, q]) => { html += `<div class="dom-row bids">${parseFloat(p).toFixed(decimals)} <span>${parseFloat(q).toFixed(4)}</span></div>`; });
+        domPanelBody.innerHTML = html;
+      }
+
+      function updateCrosshairAndTooltip() {
+        const rect = overlayCanvas.getBoundingClientRect();
+        const x = mouseX - rect.left;
+        const y = mouseY - rect.top;
+        const inside = x >= layout.padLeft && x <= layout.heatW - layout.padRight && y >= layout.padTop && y <= layout.heatH - layout.padBottom;
+        if (crosshairEnabled && inside) {
+          crosshairV.classList.remove('hidden');
+          crosshairH.classList.remove('hidden');
+          crosshairV.style.left = x + 'px';
+          crosshairV.style.top = '0';
+          crosshairH.style.left = '0';
+          crosshairH.style.top = y + 'px';
+          axisLabelTime.classList.remove('hidden');
+          axisLabelPrice.classList.remove('hidden');
+          const t = new Date(xToTime(x));
+          axisLabelTime.textContent = `${String(t.getHours()).padStart(2,'0')}:${String(t.getMinutes()).padStart(2,'0')}:${String(t.getSeconds()).padStart(2,'0')}`;
+          axisLabelTime.style.left = (x + 4) + 'px';
+          axisLabelTime.style.top = (layout.heatH - 2) + 'px';
+          const price = yToPrice(y);
+          const dec = price >= 1000 ? 2 : price >= 1 ? 4 : 6;
+          axisLabelPrice.textContent = price.toFixed(dec);
+          axisLabelPrice.style.left = '4px';
+          axisLabelPrice.style.top = (y - 8) + 'px';
+        } else {
+          crosshairV.classList.add('hidden');
+          crosshairH.classList.add('hidden');
+          axisLabelTime.classList.add('hidden');
+          axisLabelPrice.classList.add('hidden');
+        }
+        if (tooltipEnabled && inside) {
+          const price = yToPrice(y);
+          const time = xToTime(x);
+          const end = timeStartMs + TIME_WINDOW_MS;
+          const near = volumeDots.filter(d => d.time >= timeStartMs && d.time <= end && Math.abs(timeToX(d.time) - x) < 8 && Math.abs(priceToY(d.price) - y) < 8);
+          let tip = `Preço: ${price.toFixed(price >= 1000 ? 2 : 4)}<br>Hora: ${new Date(time).toLocaleTimeString('pt-BR')}`;
+          if (near.length) {
+            const d = near[near.length - 1];
+            tip += `<br>Volume: ${d.vol.toFixed(4)} (${d.isBid ? 'Bid' : 'Ask'})`;
+          }
+          tooltipBox.innerHTML = tip;
+          tooltipBox.classList.remove('hidden');
+          tooltipBox.style.left = Math.min(x + 12, layout.heatW - 180) + 'px';
+          tooltipBox.style.top = (y + 12) + 'px';
+        } else {
+          tooltipBox.classList.add('hidden');
+        }
+      }
+
+      function resize() {
+        const rect = heatmapCanvas.parentElement.getBoundingClientRect();
+        const dpr = window.devicePixelRatio || 1;
+        layout.heatW = rect.width;
+        layout.heatH = rect.height;
+        layout.padTop = 8;
+        layout.padBottom = 8;
+        layout.padLeft = 8;
+        layout.padRight = 8;
+
+        heatmapCanvas.width = layout.heatW * dpr;
+        heatmapCanvas.height = layout.heatH * dpr;
+        heatmapCanvas.style.width = layout.heatW + 'px';
+        heatmapCanvas.style.height = layout.heatH + 'px';
+        heatmapCtx = heatmapCanvas.getContext('2d');
+        heatmapCtx.scale(dpr, dpr);
+
+        overlayCanvas.width = layout.heatW * dpr;
+        overlayCanvas.height = layout.heatH * dpr;
+        overlayCanvas.style.width = layout.heatW + 'px';
+        overlayCanvas.style.height = layout.heatH + 'px';
+        overlayCtx = overlayCanvas.getContext('2d');
+        overlayCtx.scale(dpr, dpr);
+
+        const volRect = volumeBarsCanvas.parentElement.getBoundingClientRect();
+        volumeBarsCanvas.width = volRect.width;
+        volumeBarsCanvas.height = volRect.height;
+        volumeCtx = volumeBarsCanvas.getContext('2d');
+      }
+
+      function loadSymbol(newSymbol) {
+        symbol = newSymbol;
+        symbolLabel.textContent = symbol;
+        const domTitle = document.getElementById('domPanelTitle');
+        if (domTitle) domTitle.textContent = 'Order Book · ' + symbol;
+        setWsStatus('Trocando símbolo...', '');
+        if (ws) { ws.close(); ws = null; }
+        volumeDots = [];
+        bboBid = []; bboAsk = []; lastPriceHistory = [];
+        volumeBarsBuy = new Array(NUM_BARS).fill(0);
+        volumeBarsSell = new Array(NUM_BARS).fill(0);
+        volumeBarStartTime = Date.now() - TIME_WINDOW_MS;
+        userPanned = false;
+        fetchInitialDepth().then(() => {
+          connectWebSocket();
+        }).catch(err => {
+          setWsStatus('Erro ao carregar depth', 'error');
+          console.error(err);
+        });
+      }
+
+      document.getElementById('visHeatmap').addEventListener('change', e => { visibility.heatmap = e.target.checked; });
+      document.getElementById('visVolumeDots').addEventListener('change', e => { visibility.volumeDots = e.target.checked; });
+      document.getElementById('visVolumeBars').addEventListener('change', e => { visibility.volumeBars = e.target.checked; });
+      document.getElementById('visBBO').addEventListener('change', e => { visibility.bbo = e.target.checked; });
+      document.getElementById('visLastPrice').addEventListener('change', e => { visibility.lastPrice = e.target.checked; });
+      document.getElementById('timeRangeSelect').addEventListener('change', e => {
+        TIME_WINDOW_MS = parseInt(e.target.value, 10);
+        userPanned = false;
+      });
+      document.getElementById('btnZoomIn').addEventListener('click', () => {
+        const mid = (viewPriceMin + viewPriceMax) / 2;
+        const span = (viewPriceMax - viewPriceMin) * 0.6;
+        viewPriceMin = mid - span / 2;
+        viewPriceMax = mid + span / 2;
+        buildYAxis();
+      });
+      document.getElementById('btnZoomOut').addEventListener('click', () => {
+        const mid = (viewPriceMin + viewPriceMax) / 2;
+        const span = Math.min(PRICE_MAX - PRICE_MIN, (viewPriceMax - viewPriceMin) / 0.6);
+        viewPriceMin = Math.max(PRICE_MIN, mid - span / 2);
+        viewPriceMax = Math.min(PRICE_MAX, mid + span / 2);
+        buildYAxis();
+      });
+      document.getElementById('btnZoomFit').addEventListener('click', () => {
+        viewPriceMin = PRICE_MIN;
+        viewPriceMax = PRICE_MAX;
+        userPanned = false;
+        buildYAxis();
+      });
+      document.getElementById('crosshairOn').addEventListener('change', e => { crosshairEnabled = e.target.checked; });
+      document.getElementById('tooltipOn').addEventListener('change', e => { tooltipEnabled = e.target.checked; });
+      document.getElementById('btnDomPanel').addEventListener('click', () => {
+        domPanel.classList.toggle('hidden');
+        if (!domPanel.classList.contains('hidden')) updateDomPanel();
+      });
+      document.getElementById('domPanelClose').addEventListener('click', () => domPanel.classList.add('hidden'));
+
+      chartArea.addEventListener('mousemove', (e) => {
+        const rect = overlayCanvas.getBoundingClientRect();
+        mouseX = e.clientX;
+        mouseY = e.clientY;
+        if (panStart) {
+          const dx = (e.clientX - panStart.x) / rect.width * TIME_WINDOW_MS;
+          timeStartMs = Math.max(0, panStart.timeStart - dx);
+          buildXAxis();
+        }
+      });
+      chartArea.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        const rect = overlayCanvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        if (x >= layout.padLeft && x <= layout.heatW - layout.padRight) {
+          panStart = { x: e.clientX, timeStart: timeStartMs };
+          chartArea.classList.add('panning');
+        }
+      });
+      chartArea.addEventListener('mouseup', () => {
+        if (panStart) userPanned = true;
+        panStart = null;
+        chartArea.classList.remove('panning');
+      });
+      chartArea.addEventListener('mouseleave', () => {
+        if (panStart) userPanned = true;
+        panStart = null;
+        chartArea.classList.remove('panning');
+        crosshairV.classList.add('hidden');
+        crosshairH.classList.add('hidden');
+        tooltipBox.classList.add('hidden');
+        axisLabelTime.classList.add('hidden');
+        axisLabelPrice.classList.add('hidden');
+      });
+      overlayCanvas.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        if (e.deltaY < 0) {
+          const mid = (viewPriceMin + viewPriceMax) / 2;
+          const span = (viewPriceMax - viewPriceMin) * 0.8;
+          viewPriceMin = mid - span / 2;
+          viewPriceMax = mid + span / 2;
+        } else {
+          const mid = (viewPriceMin + viewPriceMax) / 2;
+          const span = Math.min(PRICE_MAX - PRICE_MIN, (viewPriceMax - viewPriceMin) / 0.8);
+          viewPriceMin = Math.max(PRICE_MIN, mid - span / 2);
+          viewPriceMax = Math.min(PRICE_MAX, mid + span / 2);
+        }
+        buildYAxis();
+      }, { passive: false });
+
+      let resizerStart = null;
+      document.getElementById('volumeBarsResizer').addEventListener('mousedown', (e) => {
+        e.preventDefault();
+        resizerStart = { y: e.clientY, height: volumeBarsContainer.offsetHeight };
+      });
+      window.addEventListener('mousemove', (e) => {
+        if (!resizerStart) return;
+        const dy = e.clientY - resizerStart.y;
+        volumeBarHeightPx = Math.max(24, Math.min(200, resizerStart.height + dy));
+        volumeBarsContainer.style.height = volumeBarHeightPx + 'px';
+        const volRect = volumeBarsCanvas.parentElement.getBoundingClientRect();
+        volumeBarsCanvas.width = volRect.width;
+        volumeBarsCanvas.height = volRect.height;
+      });
+      window.addEventListener('mouseup', () => { resizerStart = null; });
+
+      symbolSelect.addEventListener('change', () => loadSymbol(symbolSelect.value));
+
+      window.addEventListener('resize', resize);
+      resize();
+      loadSymbol(symbol);
+      tick();
+    })();
+  </script>
+</body>
+</html>
