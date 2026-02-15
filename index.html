@@ -391,8 +391,8 @@
       function drawOverlay() {
         if (!overlayCtx) return;
         overlayCtx.clearRect(0, 0, layout.heatW, layout.heatH);
-        const start = timeStartMs;
-        const end = timeStartMs + TIME_WINDOW_MS;
+        const start = timeStartMs - 2000;
+        const end = timeStartMs + TIME_WINDOW_MS + 2000;
 
         if (visibility.volumeDots) {
           const dots = volumeDots.filter(d => d.time >= start && d.time <= end);
@@ -551,7 +551,7 @@
 
       function connectWebSocket() {
         const streamSymbol = symbol.toLowerCase();
-        const url = `${BINANCE_WS}?streams=${streamSymbol}@depth20@100ms/${streamSymbol}@aggTrade`;
+        const url = `${BINANCE_WS}?streams=${streamSymbol}@aggTrade/${streamSymbol}@depth20@100ms`;
         ws = new WebSocket(url);
 
         ws.onopen = () => setWsStatus('Conectado', 'connected');
@@ -559,9 +559,12 @@
         ws.onerror = () => setWsStatus('Erro', 'error');
 
         ws.onmessage = (event) => {
-          const msg = JSON.parse(event.data);
-          const data = msg.data || msg;
-          const stream = msg.stream || '';
+          let msg, data, stream;
+          try {
+            msg = JSON.parse(event.data);
+            data = msg.data != null ? msg.data : msg;
+            stream = (msg.stream != null ? msg.stream : '').toLowerCase();
+          } catch (err) { return; }
 
           if (stream.includes('depth')) {
             orderBook.bids = (data.bids || data.b || []).map(([p, q]) => [String(p), String(q)]);
@@ -580,17 +583,20 @@
             updateToolbar(bestBid, bestAsk, lastTradePrice);
           }
 
-          if (stream.includes('aggTrade') || data.e === 'aggTrade') {
+          const isTrade = stream.includes('aggtrade') || stream.includes('trade') || (data && (data.e === 'aggTrade' || data.e === 'trade'));
+          const hasPriceQty = data && (typeof data.p === 'string' || typeof data.p === 'number') && (typeof data.q === 'string' || typeof data.q === 'number');
+          if (isTrade && hasPriceQty) {
             const p = parseFloat(data.p);
             const q = parseFloat(data.q);
-            const t = data.T || data.E || Date.now();
+            if (!Number.isFinite(p) || !Number.isFinite(q) || q <= 0) return;
+            const serverTime = data.T || data.E || Date.now();
             const isBid = !data.m;
             lastTradePrice = p;
-            lastPriceHistory.push({ time: t, price: p });
+            lastPriceHistory.push({ time: serverTime, price: p });
             if (lastPriceHistory.length > MAX_BBO_SAMPLES) lastPriceHistory.shift();
-            volumeDots.push({ time: t, price: p, vol: q, isBid });
+            volumeDots.push({ time: Date.now(), price: p, vol: q, isBid });
             if (volumeDots.length > MAX_VOLUME_DOTS) volumeDots.shift();
-            updateVolumeBarForTrade(t, q, isBid);
+            updateVolumeBarForTrade(serverTime, q, isBid);
             const bestBid = orderBook.bids.length ? parseFloat(orderBook.bids[0][0]) : null;
             const bestAsk = orderBook.asks.length ? parseFloat(orderBook.asks[0][0]) : null;
             updateToolbar(bestBid, bestAsk, p);
